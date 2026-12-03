@@ -32,9 +32,20 @@
   #sbar button{padding:8px 16px;border:1px solid #b9825f;border-radius:6px;background:#5a2a22;color:#f3e9d8;font:inherit;cursor:pointer}
   #sbar button:disabled{opacity:.35;cursor:default}
   #sbar button[hidden]{display:none}
+  #hint{margin:6px 12px 0;min-height:1.4em;line-height:1.4;text-align:center;font-size:16px;font-weight:700;color:#ffe9a8;overflow-wrap:anywhere}
+  #howto{position:relative;box-sizing:border-box;max-width:640px;margin:8px auto 0;padding:10px 40px 10px 14px;border:1px solid rgba(255,255,255,.3);border-radius:10px;background:rgba(0,0,0,.45);font-size:14px;line-height:1.6}
+  #howto[hidden]{display:none}
+  #howto b{display:block;margin-bottom:2px}
+  #howto ol{margin:0;padding-left:1.3em}
+  #howto-x{position:absolute;top:4px;right:4px;width:32px;height:32px;border:0;border-radius:50%;background:transparent;color:inherit;font-size:20px;line-height:1;cursor:pointer}
+  #howto-open{display:block;margin:6px auto 0;padding:4px 12px;border:1px solid rgba(255,255,255,.3);border-radius:999px;background:transparent;color:inherit;font-size:12px;cursor:pointer}
+  #howto-open[hidden]{display:none}
   #hook{text-align:center;font-size:13px;opacity:.75;margin:6px 12px 0}
   @media (max-width:520px){
     #stage{font-size:15px;padding:0 6px}
+    #hint{font-size:14px;margin:4px 10px 0}
+    #howto{margin:6px 8px 0;font-size:13px;max-width:none}
+    #howto{width:calc(100% - 16px)}
     canvas{margin-top:8px}
     #picker{gap:4px;padding:0 6px;box-sizing:border-box}
     #picker button{padding:10px 0;font-size:13px}
@@ -49,6 +60,17 @@
 </head>
 <body>
 <div id="stage"></div>
+<div id="hint" aria-live="polite"></div>
+<div id="howto" role="region" aria-label="遊び方">
+  <b>遊び方</b>
+  <ol>
+    <li>下のボタンで魚を選ぶ</li>
+    <li>点線の矢印に沿って、指（マウス）で包丁をなぞるようにドラッグ</li>
+    <li>切れた分だけ緑になり、工程が順に進みます</li>
+  </ol>
+  <button type="button" id="howto-x" aria-label="遊び方を閉じる">×</button>
+</div>
+<button type="button" id="howto-open" hidden>遊び方を見る</button>
 <p id="hook">魚を一匹、静かに捌くだけ。点数も順位もありません。</p>
 <canvas id="c" width="640" height="400"></canvas>
 <div id="picker" role="radiogroup" aria-label="魚種"></div>
@@ -116,6 +138,15 @@
   var picker = document.getElementById('picker');
   var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   function mkCanvas(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+  var howto = document.getElementById('howto'), howtoOpen = document.getElementById('howto-open'), HKEY = 'fish-fillet:howto-closed';
+  function showHowto(v) { howto.hidden = !v; howtoOpen.hidden = v; }
+  var closed = false; try { closed = window.localStorage.getItem(HKEY) === '1'; } catch (e) {}
+  showHowto(!closed);
+  document.getElementById('howto-x').addEventListener('click', function () { showHowto(false); try { window.localStorage.setItem(HKEY, '1'); } catch (e) {} });
+  howtoOpen.addEventListener('click', function () { showHowto(true); try { window.localStorage.removeItem(HKEY); } catch (e) {} });
+  var hintEl = document.getElementById('hint');
+  function setHint(t) { if (hintEl.textContent !== t) hintEl.textContent = t; }
 
   function select(id, quiet) {
     cur = id; switchedAt = performance.now() / 1000;
@@ -224,6 +255,7 @@
     RenderFillet.drawFilletStage(ctx, State.STAGES[m.indexOf('FILLET')].guide, spec, { L: L, cx: cxp, cy: h * 0.5, w: w, h: h }, m.progressOf('FILLET'), m.progressOf('SKIN'), fillet);
     ctx.restore();
     var g = m.guide();
+    setHint(m.done() ? '完成しました。もう一度遊ぶこともできます' : m.hint());
     label.textContent = m.done() ? '完成！' : (m.index + 1) + '/' + m.stages.length + ' ' + m.name() + '　進捗 ' + Math.round(m.progress * 100) + '%';
     if (!g) return;
     // 薄いガイド線（未進行）
@@ -241,10 +273,47 @@
       want -= L; acc += L;
     }
     ctx.stroke();
+    drawGuideArrow(g, w, h, ts);
     // 包丁
     ctx.fillStyle = knife.inFlesh ? (knife.offGuide ? '#a33' : '#345') : '#889';
     ctx.beginPath(); ctx.arc(knife.x * w, knife.y * h, knife.inFlesh ? 7 : 5, 0, Math.PI * 2); ctx.fill();
     if (down) { ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(knife.x * w, knife.y * h); ctx.lineTo(target[0] * w, target[1] * h); ctx.stroke(); }
+  }
+
+  // 進む方向を示す矢印：ガイド線の残りに沿って流れる矢じり＋始点の目印
+  function pointAt(g, u) {
+    var total = Cut.polylineLength(g), want = u * total;
+    for (var k = 1; k < g.length; k++) {
+      var a = g[k - 1], b = g[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (want <= L || k === g.length - 1) { var f = L ? Math.min(1, want / L) : 0; return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, ang: Math.atan2(b[1] - a[1], b[0] - a[0]) }; }
+      want -= L;
+    }
+  }
+  function chevron(x, y, ang, s, alpha) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#fff3c0'; ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-s, -s); ctx.lineTo(s * 0.6, 0); ctx.lineTo(-s, s); ctx.stroke();
+    ctx.restore();
+  }
+  function drawGuideArrow(g, w, h, ts) {
+    var p0 = m.progress, a;
+    if (!down && p0 < 0.02) { // 始点：ここから始める
+      a = pointAt(g, 0); var pulse = reduce ? 0.5 : 0.5 + 0.5 * Math.sin(ts * 4);
+      ctx.save(); ctx.strokeStyle = 'rgba(255,243,192,' + (0.6 + 0.4 * pulse) + ')'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(a.x * w, a.y * h, 12 + 6 * pulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,243,192,0.9)'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      var ty = a.y * h < h * 0.5 ? a.y * h + 34 : a.y * h - 34;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.strokeText('ここから', Math.max(40, Math.min(w - 40, a.x * w)), ty); ctx.fillText('ここから', Math.max(40, Math.min(w - 40, a.x * w)), ty);
+      ctx.restore();
+    }
+    // 進行済みの先から終点へ、矢じりが流れる
+    var n = 3, span = 1 - p0;
+    if (span < 0.05) return;
+    for (var i = 0; i < n; i++) {
+      var u = reduce ? (i + 0.5) / n : ((ts * 0.5 + i / n) % 1);
+      var q = pointAt(g, p0 + span * u);
+      chevron(q.x * w, q.y * h, q.ang, 9, Math.sin(Math.PI * u) * 0.9);
+    }
   }
 
   // ---- S7: 切り分け（SLICE）・盛り付け（PLATE） ----
@@ -343,11 +412,24 @@
     drawSashimi(true);
     cv.toBlob(function (b) { var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = Pl.captureFilename(); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000); });
   });
+  function drawSliceGuide() { // 切る場所と向き：上から下へ流れる点線矢印
+    var B = Pl.BLOCK, ts = performance.now() / 1000, xs = [0.25, 0.5, 0.75];
+    ctx.save(); ctx.strokeStyle = 'rgba(255,243,192,0.85)'; ctx.fillStyle = 'rgba(255,243,192,0.95)'; ctx.lineWidth = 2.5; ctx.setLineDash([8, 6]);
+    xs.forEach(function (f, i) {
+      var x = B.left + (B.right - B.left) * f, y0 = B.top - 28, y1 = B.bottom + 28;
+      ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke();
+      var u = reduce ? 0.5 : (ts * 0.6 + i * 0.2) % 1, y = y0 + (y1 - y0) * u;
+      ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(x - 9, y - 9); ctx.lineTo(x, y + 3); ctx.lineTo(x + 9, y - 9); ctx.lineWidth = 3.5; ctx.stroke(); ctx.lineWidth = 2.5; ctx.setLineDash([8, 6]);
+    });
+    ctx.restore();
+  }
   function drawSashimi(final) {
     var g = ctx, spec = FISH[cur];
     if (sash.stage === 'SLICE') RP.drawSliceStage(g, { cuts: sash.cuts, spread: sash.spread, stroke: sash.stroke, spec: spec });
     else if (sash.stage === 'PLATE') RP.drawPlateStage(g, { items: sash.items, drag: sash.drag, spec: spec });
     else RP.drawResult(g, { items: sash.items, spec: spec, result: sash.result, note: leftover, k: final ? 1 : Math.min(1, (performance.now() - sash.t0) / 900), sparkle: !final, time: performance.now() });
+    setHint(sash.stage === 'SLICE' ? '柵を上から下へドラッグして切る（5切れ以上）' : sash.stage === 'PLATE' ? '刺身・ツマ・大葉・レモンを皿へドラッグしてのせる' : '完成！「もう一皿」か「次の魚へ」');
+    if (sash.stage === 'SLICE' && !final && sash.cuts.length < 2) drawSliceGuide();
     label.textContent = sash.stage === 'DONE' ? '完成！' : (sash.stage === 'SLICE' ? '6' : '7') + '/7 ' + (sash.stage === 'SLICE' ? '切り分け' : '盛り付け');
   }
   select(cur, true);
