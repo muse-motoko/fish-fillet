@@ -5,13 +5,13 @@
 })(typeof self !== 'undefined' ? self : this, function (Cut) {
   // ガイド線は 0〜1 の正規化座標（Canvas の幅・高さに対する比率）
   var STAGES = [
-    { id: 'SCALE',  name: 'うろこ引き',   guide: [[0.85, 0.5], [0.15, 0.5]] },
-    { id: 'HEAD',   name: '頭を落とす',   guide: [[0.28, 0.2], [0.22, 0.8]], bones: [0.5] }, // 背骨の位置で「カチッ」
-    { id: 'GUT',    name: '腹・内臓',     guide: [[0.3, 0.6], [0.85, 0.6]], bones: [0.12] }, // 胸の骨
-    { id: 'FILLET', name: '三枚おろし',   guide: [[0.28, 0.5], [0.9, 0.5]] },
-    { id: 'SKIN',   name: '皮引き',       guide: [[0.15, 0.5], [0.85, 0.5]] },
-    { id: 'SLICE',  name: '切り分け',     guide: [[0.2, 0.3], [0.2, 0.7]] },
-    { id: 'PLATE',  name: '盛り付け',     guide: [[0.2, 0.7], [0.5, 0.4], [0.8, 0.7]] }
+    { id: 'SCALE',  name: 'うろこ引き',   guide: [[0.85, 0.5], [0.15, 0.5]], hint: '包丁を右から左へドラッグして、うろこを取る' },
+    { id: 'HEAD',   name: '頭を落とす',   guide: [[0.28, 0.2], [0.22, 0.8]], bones: [0.5], hint: 'エラの後ろを、上から下へドラッグして頭を落とす' }, // 背骨の位置で「カチッ」
+    { id: 'GUT',    name: '腹・内臓',     guide: [[0.3, 0.6], [0.85, 0.6]], bones: [0.12], hint: 'お腹の線に沿って、左から右へドラッグして開く' }, // 胸の骨
+    { id: 'FILLET', name: '三枚おろし',   guide: [[0.28, 0.5], [0.9, 0.5]], hint: '背骨の線に沿って、左から右へゆっくりドラッグ' },
+    { id: 'SKIN',   name: '皮引き',       guide: [[0.15, 0.5], [0.85, 0.5]], hint: '皮と身の間を、左から右へドラッグして皮を引く' },
+    { id: 'SLICE',  name: '切り分け',     guide: [[0.2, 0.3], [0.2, 0.7]], hint: '柵を上から下へドラッグして切る' },
+    { id: 'PLATE',  name: '盛り付け',     guide: [[0.2, 0.7], [0.5, 0.4], [0.8, 0.7]], hint: '刺身などを皿へドラッグしてのせる' }
   ];
 
   var BONE_STALL_MS = 160; // 骨に当たって包丁が止まる時間
@@ -22,6 +22,7 @@
     m.current = function () { return m.index < stages.length ? stages[m.index] : null; };
     m.id = function () { var s = m.current(); return s ? s.id : 'DONE'; };
     m.name = function () { var s = m.current(); return s ? s.name : '完成'; };
+    m.hint = function () { var s = m.current(); return s ? s.hint : ''; };
     m.guide = function () { var s = m.current(); return s ? s.guide : null; };
     m.done = function () { return m.index >= stages.length; };
     m.indexOf = function (id) { for (var i = 0; i < stages.length; i++) if (stages[i].id === id) return i; return -1; };
