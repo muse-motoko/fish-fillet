@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>魚を捌くだけ</title>
+<meta name="description" content="魚を一匹、静かに捌くだけ。うろこを引き、三枚におろし、刺身にして皿に盛る。点数も順位もありません。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="魚を捌くだけ">
+<meta property="og:description" content="魚を一匹、静かに捌くだけ。点数も順位もありません。">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:image" content="https://muse-motoko.github.io/fish-fillet/ogp.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="魚を捌くだけ">
+<meta name="twitter:description" content="魚を一匹、静かに捌くだけ。点数も順位もありません。">
+<meta name="twitter:image" content="https://muse-motoko.github.io/fish-fillet/ogp.png">
+<meta name="theme-color" content="#1b2a33">
+<style>
+  html,body{margin:0;height:100%;background:#1b2a33;color:#eee;font-family:sans-serif;touch-action:none}
+  #stage{margin:8px 0 0;min-height:1.3em;line-height:1.3;text-align:center;font-size:20px}
+  canvas{display:block;margin:8px auto 0;background:#171311;touch-action:none;max-width:100%}
+  #picker{display:flex;gap:8px;justify-content:center;margin:10px auto 0;max-width:640px}
+  #picker button{flex:1;padding:10px 0;border:1px solid rgba(255,255,255,.3);border-radius:999px;background:rgba(0,0,0,.45);color:inherit;font-size:15px;cursor:pointer}
+  #picker button[aria-checked="true"]{background:#f3ead9;color:#1a1512;font-weight:700}
+  #toggles{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin:10px auto 0;font-size:14px}
+  #toggles label{display:flex;align-items:center;gap:4px;cursor:pointer;padding:6px 4px}
+  #info{text-align:center;font-size:13px;margin-top:8px}
+  #info b{font-size:18px}
+  #sbar{display:none;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:10px auto 0;font-size:14px}
+  #sbar button{padding:8px 16px;border:1px solid #b9825f;border-radius:6px;background:#5a2a22;color:#f3e9d8;font:inherit;cursor:pointer}
+  #sbar button:disabled{opacity:.35;cursor:default}
+  #sbar button[hidden]{display:none}
+  #hook{text-align:center;font-size:13px;opacity:.75;margin:6px 12px 0}
+  @media (max-width:520px){
+    #stage{font-size:15px;padding:0 6px}
+    canvas{margin-top:8px}
+    #picker{gap:4px;padding:0 6px;box-sizing:border-box}
+    #picker button{padding:10px 0;font-size:13px}
+    #sbar{font-size:13px;padding:0 8px}
+    #smsg{flex-basis:100%;text-align:center}
+    #toggles{font-size:13px;gap:8px}
+    #info{padding:0 10px;overflow-wrap:anywhere}
+    #flesh{width:80px}
+  }
+  #flesh{display:inline-block;vertical-align:middle;width:120px;height:12px;border-radius:6px;border:1px solid rgba(255,255,255,.3);margin-left:8px}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<p id="hook">魚を一匹、静かに捌くだけ。点数も順位もありません。</p>
+<canvas id="c" width="640" height="400"></canvas>
+<div id="picker" role="radiogroup" aria-label="魚種"></div>
+<div id="sbar">
+  <span id="smsg"></span>
+  <button type="button" id="s-auto">おまかせ切り</button>
+  <button type="button" id="s-next" disabled>切り終わり</button>
+  <button type="button" id="s-save" hidden>画像を保存</button>
+  <button type="button" id="s-again" hidden>もう一皿</button>
+  <button type="button" id="s-share" hidden>シェア</button>
+  <button type="button" id="s-fish" hidden>次の魚へ</button>
+</div>
+<div id="toggles">
+  <label><input type="checkbox" id="opt-sound">音</label>
+  <label><input type="checkbox" id="opt-haptics">振動</label>
+  <label><input type="checkbox" id="opt-water">水音</label>
+</div>
+<div id="info"><b id="fname"></b> <span id="desc"></span> 身<i id="flesh"></i></div>
+<script src="js/geom.js"></script>
+<script src="js/fish-data.js"></script>
+<script src="js/render-scale.js"></script>
+<script src="js/render-fin.js"></script>
+<script src="js/render-fish.js"></script>
+<script src="js/render-board.js"></script>
+<script src="js/render-cut.js"></script>
+<script src="js/section.js"></script>
+<script src="js/fillet.js"></script>
+<script src="js/render-fillet.js"></script>
+<script src="js/cut.js"></script>
+<script src="js/state.js"></script>
+<script src="js/plate.js"></script>
+<script src="js/render-plate.js"></script>
+<script src="js/knife.js"></script>
+<script src="js/finish.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/haptics.js"></script>
+<script>
+(function () {
+  var cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  var label = document.getElementById('stage');
+  var m = State.createMachine();
+  var down = false;
+  var st = FishSettings.load(window.localStorage);
+  var fa = FishAudio.create({ sound: st.sound, water: st.water });
+  var hap = FishHaptics.create({ haptics: st.haptics, maxDist: 60 });
+  function firstTap() { fa.init(); } // 音の初期化は最初のタップで行う（自動再生制限対策）
+  addEventListener('pointerdown', firstTap, { capture: true });
+  addEventListener('keydown', firstTap, { capture: true });
+  function bindToggle(id, key, apply) {
+    var el = document.getElementById(id);
+    el.checked = st[key];
+    el.addEventListener('change', function () {
+      st[key] = el.checked; apply(el.checked); FishSettings.save(window.localStorage, st);
+      if (key === 'sound' && el.checked) { fa.init(); fa.cut(0.3); }
+      if (key === 'haptics' && el.checked) hap.pulse(40);
+    });
+  }
+  bindToggle('opt-sound', 'sound', function (v) { fa.setSound(v); });
+  bindToggle('opt-haptics', 'haptics', function (v) { hap.setEnabled(v); });
+  bindToggle('opt-water', 'water', function (v) { fa.setWater(v); });
+  var FISH = FishData.FISH, ORDER = FishData.FISH_ORDER;
+  var saved = FishSettings.loadFish(window.localStorage);
+  var cur = ORDER.indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : (ORDER.indexOf(saved) >= 0 ? saved : 'aji'), switchedAt = -10;
+  var picker = document.getElementById('picker');
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function mkCanvas(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+  function select(id, quiet) {
+    cur = id; switchedAt = performance.now() / 1000;
+    var s = FISH[id];
+    document.getElementById('fname').textContent = s.name;
+    document.getElementById('desc').textContent = s.desc;
+    document.getElementById('flesh').style.background = FishData.fleshCss(s);
+    for (var i = 0; i < picker.children.length; i++) picker.children[i].setAttribute('aria-checked', String(picker.children[i].dataset.id === id));
+    history.replaceState(null, '', '#' + id);
+    FishSettings.saveFish(window.localStorage, id);
+    if (!quiet) fa.cut(0.2);
+  }
+  ORDER.forEach(function (id) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.dataset.id = id; b.setAttribute('role', 'radio'); b.textContent = FISH[id].name;
+    b.addEventListener('click', function () { select(id); });
+    picker.appendChild(b);
+  });
+  addEventListener('keydown', function (e) {
+    var i = ORDER.indexOf(cur);
+    if (e.key === 'ArrowRight') select(ORDER[(i + 1) % ORDER.length]);
+    if (e.key === 'ArrowLeft') select(ORDER[(i + ORDER.length - 1) % ORDER.length]);
+  });
+
+  function pos(e) {
+    var r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  }
+  var doneAt = {}, boneSeen = 0, fillet = Fillet.create(), purued = false;
+  var knife = Knife.create(0.5, 0.5), target = [0.5, 0.5], last = 0, scrape = 0, boneAt = 0, acc = 0, prevPos = [0.5, 0.5];
+  var tracker = null, leftover = null, jumpAt = 0, nextJump = Finish.nextJumpDelay(Math.random()), jumpT0 = -99;
+  cv.addEventListener('pointerdown', function (e) {
+    if (sash) return sashDown(e);
+    down = true; cv.setPointerCapture(e.pointerId); target = pos(e); prevPos = target; acc = 0;
+    knife.x = target[0]; knife.y = target[1]; knife.vx = knife.vy = 0;
+  });
+  cv.addEventListener('pointermove', function (e) { if (sash) return sashMove(e); if (down) target = pos(e); });
+  cv.addEventListener('pointerup', function (e) { if (sash) return sashUp(e); down = false; });
+  cv.addEventListener('pointercancel', function () { if (sash) return sashCancel(); down = false; });
+
+  function frame(t) {
+    var dt = last ? (t - last) / 1000 : 0; last = t;
+    if (!sash && m.id() === 'SLICE') enterSashimi(); // 皮引きが終わったら切り分けへ
+    if (sash) { sash.spread += 0.08; draw(); requestAnimationFrame(frame); return; }
+    fillet.step(dt);
+    var nowS = t / 1000;
+    if (!reduce && Finish.isFresh(m.id()) && !fillet.isOpen()) {
+      if (!jumpAt) jumpAt = nowS;
+      if (nowS - jumpAt >= nextJump) { jumpAt = nowS; nextJump = Finish.nextJumpDelay(Math.random()); jumpT0 = nowS; fa.pick(); hap.pulse(15); } // ピチッ
+    }
+    if (!purued && fillet.state === 'open') { purued = true; fa.puru(); hap.pulse(30); } // ぷるっ
+    if (down) {
+      if (m.stalled(t)) { knife.vx = knife.vy = 0; } // 骨に当たって包丁が一瞬止まる
+      else knife.step(dt, target, m.guide());
+      var before = m.index, bp = m.progress, p = knife.pos();
+      var moved = Math.hypot(p[0] - prevPos[0], p[1] - prevPos[1]) * cv.width; // 移動距離(px)
+      var stageDone = m.input(p, t);
+      if (before === m.indexOf('FILLET')) { // 骨に残る身を面積で数える
+        if (!tracker) tracker = Finish.createTracker(m.stages[before].guide);
+        tracker.add(p, bp, stageDone ? 1 : m.progress);
+      }
+      if (stageDone) doneAt[m.stages[before].id] = t;
+      if (stageDone && m.stages[before].id === 'FILLET') fillet.cut(); // 身が切り離れてゆっくり開く
+      if (m.boneCount !== boneSeen) { boneSeen = m.boneCount; fa.bone(); hap.pulse(40); } // カチッ
+      if (m.progress > bp || stageDone) { // 進むたびに音と振動
+        acc += moved;
+        if (stageDone || acc >= 6) {
+          var amt = Math.min(1, acc / 60), spd = Math.min(1, knife.speed() / 1.5);
+          if (stageDone) fa.cut(1);
+          else if (before === 0) fa.scale(spd); // うろこ引き
+          else fa.cut(amt);
+          hap.pulse(stageDone ? 60 : acc);
+          acc = 0;
+        }
+      } else if (knife.inFlesh && knife.offGuide && knife.speed() > 0.2 && t - boneAt > 160) {
+        boneAt = t; fa.bone(); hap.pulse(20); // ガイド外で骨に当たる
+      }
+      if (before === 0 && knife.inFlesh && knife.speed() > 0.15 && t - scrape > 70) { scrape = t; fa.scale(Math.min(1, knife.speed() / 1.5)); }
+      prevPos = p;
+    } else knife.step(dt, knife.pos(), null);
+    ctx.save();
+    if (!reduce) hap.apply(ctx, dt * 1000); // 画面の微振動
+    draw();
+    ctx.restore();
+    requestAnimationFrame(frame);
+  }
+
+  function draw() {
+    if (sash) return drawSashimi();
+    var w = cv.width, h = cv.height;
+    var spec = FISH[cur], ts = performance.now() / 1000;
+    ctx.drawImage(RenderBoard.getBoardLayer(mkCanvas, w, h), 0, 0);
+    var jh = Finish.jumpHeight(ts - jumpT0);
+    ctx.save();
+    if (jh > 0) { ctx.translate(w / 2, h / 2); ctx.rotate(0.03 * jh); ctx.translate(-w / 2, -h * 0.5 - h * 0.025 * jh); } // 魚だけが一瞬跳ねる
+    var k = Math.min(1, (ts - switchedAt) / 0.35), ease = 1 - Math.pow(1 - k, 3);
+    var L = Math.min(w * 0.8, h * 0.5 / (2 * (FishData.halfExtent(spec) + 0.05)));
+    var cxp = w / 2 + (1 - ease) * w * 0.04;
+    var layout = { L: L, cx: cxp, cy: h * 0.5 };
+    function fishFn(c) { RenderFish.drawFish(c, spec, { L: L, cx: cxp, cy: h * 0.5, t: ts, alpha: ease, createCanvas: mkCanvas, still: reduce }); }
+    var sinceDone = function (id) { return doneAt[id] == null ? 99 : (performance.now() - doneAt[id]) / 1000; };
+    var headGuide = State.STAGES[m.indexOf('HEAD')].guide, gutGuide = State.STAGES[m.indexOf('GUT')].guide;
+    // 頭落とし（切り口・頭が離れる）→ 腹開き（開口・内臓）
+    RenderCut.drawHeadStage(ctx, headGuide, spec, layout, w, h, m.progressOf('HEAD'), sinceDone('HEAD'), fishFn, reduce);
+    RenderCut.drawGutStage(ctx, gutGuide, spec, layout, w, h, m.progressOf('GUT'), sinceDone('GUT'), reduce);
+    RenderFillet.drawFilletStage(ctx, State.STAGES[m.indexOf('FILLET')].guide, spec, { L: L, cx: cxp, cy: h * 0.5, w: w, h: h }, m.progressOf('FILLET'), m.progressOf('SKIN'), fillet);
+    ctx.restore();
+    var g = m.guide();
+    label.textContent = m.done() ? '完成！' : (m.index + 1) + '/' + m.stages.length + ' ' + m.name() + '　進捗 ' + Math.round(m.progress * 100) + '%';
+    if (!g) return;
+    // 薄いガイド線（未進行）
+    ctx.strokeStyle = 'rgba(200,50,50,0.35)'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    g.forEach(function (p, i) { ctx[i ? 'lineTo' : 'moveTo'](p[0] * w, p[1] * h); });
+    ctx.stroke(); ctx.setLineDash([]);
+    // 進んだ部分は色が変わる
+    var total = Cut.polylineLength(g), want = m.progress * total, acc = 0;
+    ctx.strokeStyle = 'rgba(40,160,90,0.8)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(g[0][0] * w, g[0][1] * h);
+    for (var k = 1; k < g.length && want > 0; k++) {
+      var a = g[k - 1], b = g[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]), u = Math.min(1, want / L);
+      ctx.lineTo((a[0] + (b[0] - a[0]) * u) * w, (a[1] + (b[1] - a[1]) * u) * h);
+      want -= L; acc += L;
+    }
+    ctx.stroke();
+    // 包丁
+    ctx.fillStyle = knife.inFlesh ? (knife.offGuide ? '#a33' : '#345') : '#889';
+    ctx.beginPath(); ctx.arc(knife.x * w, knife.y * h, knife.inFlesh ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+    if (down) { ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(knife.x * w, knife.y * h); ctx.lineTo(target[0] * w, target[1] * h); ctx.stroke(); }
+  }
+
+  // ---- S7: 切り分け（SLICE）・盛り付け（PLATE） ----
+  var sash = null, Pl = Plate, RP = RenderPlate;
+  var sb = { bar: document.getElementById('sbar'), msg: document.getElementById('smsg'), auto: document.getElementById('s-auto'), next: document.getElementById('s-next'), save: document.getElementById('s-save'), again: document.getElementById('s-again'), share: document.getElementById('s-share'), fish: document.getElementById('s-fish') };
+  function say(t) { sb.msg.textContent = t; }
+  function enterSashimi() {
+    sash = { stage: 'SLICE', cuts: [], items: [], drag: null, stroke: null, evenScore: 1, result: null, t0: 0, spread: 0 };
+    down = false; cv.width = Pl.W; cv.height = Pl.H; // 仮想キャンバス 960x640
+    sb.bar.style.display = 'flex'; sb.auto.hidden = false; sb.next.hidden = false; sb.next.disabled = true; sb.next.textContent = '切り終わり';
+    sb.save.hidden = true; sb.again.hidden = true; sb.share.hidden = true; sb.fish.hidden = true;
+    say('上から下へ、刺身包丁でスッとなでるように切ります（あと' + (Pl.MIN_PIECES - 1) + '回以上）');
+  }
+  function sp(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * Pl.W / r.width, y: (e.clientY - r.top) * Pl.H / r.height }; }
+  function layoutTray() {
+    var pos = Pl.trayLayout(sash.items);
+    sash.items.forEach(function (it) { if (!it.placed && !(sash.drag && sash.drag.it === it)) { var q = pos.get(it.id); it.x = q.x; it.y = q.y; } });
+  }
+  function sashDown(e) {
+    fa.init(); var p = sp(e); cv.setPointerCapture(e.pointerId);
+    if (sash.stage === 'SLICE') sash.stroke = { p0: p, p1: p };
+    else if (sash.stage === 'PLATE') {
+      layoutTray();
+      var it = Pl.hitItem(sash.items, p.x, p.y);
+      if (it) { sash.drag = { it: it, dx: it.x - p.x, dy: it.y - p.y }; sash.items.splice(sash.items.indexOf(it), 1); sash.items.push(it); fa.pick(); }
+    }
+  }
+  function sashMove(e) {
+    var p = sp(e);
+    if (sash.stroke) sash.stroke.p1 = p;
+    if (sash.drag) { sash.drag.it.x = p.x + sash.drag.dx; sash.drag.it.y = p.y + sash.drag.dy; sash.drag.it.rot = 0; }
+  }
+  function sashUp(e) {
+    var p = sp(e);
+    if (sash.stroke) { sash.stroke.p1 = p; doCut(Pl.strokeCutX(sash.stroke.p0, sash.stroke.p1)); sash.stroke = null; }
+    if (sash.drag) { drop(sash.drag.it); sash.drag = null; }
+  }
+  function sashCancel() { sash.stroke = null; if (sash.drag) { drop(sash.drag.it); sash.drag = null; } }
+  function doCut(x) {
+    if (x == null) return;
+    var next = Pl.addCut(sash.cuts, x);
+    if (!next) { fa.reject(); say('その位置は薄すぎます。もう少し幅をとって'); return; }
+    sash.cuts = next; sash.spread = 0; fa.cut(0.8); hap.pulse(40); updateSliceUi();
+  }
+  function updateSliceUi() {
+    var n = sash.cuts.length + 1;
+    sb.next.disabled = !Pl.canFinishSlice(sash.cuts);
+    say(n >= Pl.MIN_PIECES ? n + '切れ。切り終わりで盛り付けへ（まだ切ってもOK）' : n + '切れ。あと' + (Pl.MIN_PIECES - n) + '回以上');
+  }
+  function drop(it) {
+    if (Pl.onPlate(it.x, it.y, 1.0)) {
+      var c = Pl.clampToPlate(it.x, it.y); it.x = c.x; it.y = c.y; it.placed = true;
+      it.rot = it.type === 'sashimi' ? -0.08 + (it.w % 7) * 0.012 : (it.type === 'ooba' ? (it.id === 'ooba1' ? -0.5 : 0.5) : 0);
+      fa.place(); hap.pulse(20);
+    } else it.placed = false;
+    layoutTray(); updatePlateUi();
+  }
+  function updatePlateUi() {
+    sb.next.disabled = !Pl.canFinishPlate(sash.items);
+    var left = sash.items.filter(function (i) { return !i.placed; }).length;
+    say(left ? '残り' + left + '個。ドラッグして皿にのせます' : '盛り付け完了。「盛り付け完了」で仕上げです');
+  }
+  sb.auto.addEventListener('click', function () { fa.init(); sash.cuts = Pl.autoCuts(8); sash.spread = 0; fa.cut(1); updateSliceUi(); });
+  sb.next.addEventListener('click', function () {
+    fa.init();
+    if (sash.stage === 'SLICE') {
+      var w = Pl.pieceWidths(sash.cuts); sash.evenScore = Pl.evenness(w);
+      sash.items = Pl.makeItems(w); layoutTray(); sash.stage = 'PLATE'; m.index = m.indexOf('PLATE'); m.progress = 0;
+      sb.auto.hidden = true; sb.next.textContent = '盛り付け完了'; sb.next.disabled = true;
+      say('刺身・ツマ・大葉・レモンを皿へ。ツマと大葉は奥、レモンは端がきれいです');
+    } else if (sash.stage === 'PLATE') {
+      var sc = Pl.platingScore(sash.items, sash.evenScore);
+      sash.result = { score: sc, grade: Pl.grade(sc) }; sash.stage = 'DONE'; sash.t0 = performance.now(); m.index = m.stages.length; m.progress = 0;
+      fa.done(); hap.pulse(60);
+      sb.next.hidden = true; sb.save.hidden = false; sb.again.hidden = false; sb.fish.hidden = false; sb.share.hidden = false;
+      leftover = tracker ? Finish.leftoverText(tracker.percent()) : null;
+      say(leftover || '完成しました');
+    }
+  });
+  sb.again.addEventListener('click', function () { m.index = m.indexOf('SLICE'); m.progress = 0; enterSashimi(); });
+  sb.fish.addEventListener('click', function () { // 次の魚へ：最初の工程に戻す
+    fa.init();
+    sash = null; down = false; tracker = null; leftover = null; doneAt = {}; boneSeen = 0; purued = false; fillet = Fillet.create();
+    m.index = 0; m.progress = 0; m.bonesHit = []; m.boneCount = 0; m.stallUntil = 0;
+    knife = Knife.create(0.5, 0.5); target = [0.5, 0.5]; prevPos = [0.5, 0.5];
+    jumpAt = 0; nextJump = Finish.nextJumpDelay(Math.random()); jumpT0 = -99;
+    cv.width = 640; cv.height = 400; sb.bar.style.display = 'none';
+    select(ORDER[(ORDER.indexOf(cur) + 1) % ORDER.length]);
+  });
+  sb.share.addEventListener('click', function () {
+    var text = '魚を捌くだけ：' + FISH[cur].name + 'を捌きました。' + (leftover ? leftover + '。' : '');
+    if (navigator.share) navigator.share({ title: '魚を捌くだけ', text: text, url: location.href.split('#')[0] }).catch(function () {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(text + location.href.split('#')[0]).then(function () { say('シェア文をコピーしました'); }, function () {});
+  });
+  sb.save.addEventListener('click', function () { // ボタンを押したときだけ PNG を保存
+    drawSashimi(true);
+    cv.toBlob(function (b) { var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = Pl.captureFilename(); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000); });
+  });
+  function drawSashimi(final) {
+    var g = ctx, spec = FISH[cur];
+    if (sash.stage === 'SLICE') RP.drawSliceStage(g, { cuts: sash.cuts, spread: sash.spread, stroke: sash.stroke, spec: spec });
+    else if (sash.stage === 'PLATE') RP.drawPlateStage(g, { items: sash.items, drag: sash.drag, spec: spec });
+    else RP.drawResult(g, { items: sash.items, spec: spec, result: sash.result, note: leftover, k: final ? 1 : Math.min(1, (performance.now() - sash.t0) / 900), sparkle: !final, time: performance.now() });
+    label.textContent = sash.stage === 'DONE' ? '完成！' : (sash.stage === 'SLICE' ? '6' : '7') + '/7 ' + (sash.stage === 'SLICE' ? '切り分け' : '盛り付け');
+  }
+  select(cur, true);
+  requestAnimationFrame(frame);
+  draw();
+})();
+</script>
+</body>
+</html>
